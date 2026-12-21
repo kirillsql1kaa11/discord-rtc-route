@@ -7,6 +7,7 @@ $monitor = {
     $controlRefresh = [datetime]::MinValue
     $refresh = [datetime]::MinValue
     $seen = @{}
+    $recent = @{}
     while ($true) {
         Start-Sleep -Milliseconds 500
         try {
@@ -20,10 +21,14 @@ $monitor = {
                 $refresh = $now.AddSeconds(5)
                 $seen = @{}
             }
-            if (!$gw -or !(Get-Process Discord -ErrorAction SilentlyContinue)) { continue }
+            if (!$gw) { continue }
+            if (!(Get-Process Discord -ErrorAction SilentlyContinue)) { $recent = @{}; $stamp = $null; continue }
             if ($now -ge $controlRefresh) {
-                $controlRefresh = $now.AddSeconds(30)
-                foreach ($server in '162.159.129.235','162.159.128.235','162.159.138.234','162.159.130.235','162.159.137.234') {
+                $controlRefresh = $now.AddSeconds(5)
+                foreach ($key in @($recent.Keys)) {
+                    if ($recent[$key] -lt $now.AddHours(-2)) { $recent.Remove($key) }
+                }
+                foreach ($server in (@('162.159.129.235','162.159.128.235','162.159.138.234','162.159.130.235','162.159.137.234') + @($recent.Keys))) {
                     $target = $server + '/32'
                     if (!(Get-NetRoute -DestinationPrefix $target -InterfaceIndex $gw.ifIndex -NextHop $gw.NextHop -ErrorAction SilentlyContinue)) {
                         New-NetRoute -PolicyStore ActiveStore -DestinationPrefix $target -InterfaceIndex $gw.ifIndex -NextHop $gw.NextHop -RouteMetric 15 -ErrorAction Stop | Out-Null
@@ -35,7 +40,7 @@ $monitor = {
             $stamp = $file.LastWriteTime
             $lines = Get-Content -LiteralPath $log -Tail 800 -ErrorAction Stop
             foreach ($line in $lines) {
-                if ($line -notmatch '^\[([0-9-]{10} [0-9:]{8})\.\d+\] \[\d+\] \(udp_socket\.cpp:\d+\): TryConnect: ((?:104\.29\.(?:14[4-9]|15[0-9])|35\.217\.(?:[1-9]?[0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5]))\.(?:[1-9]?[0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])):(\d{5}) with ssrc:') { continue }
+                if ($line -notmatch '^\[([0-9-]{10} [0-9:]{8})\.\d+\] \[\d+\] \(udp_socket\.cpp:\d+\): TryConnect: ((?:104\.29|35\.217)\.(?:[1-9]?[0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.(?:[1-9]?[0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])):(\d{5}) with ssrc:') { continue }
                 $ip = $Matches[2]
                 $port = [int]$Matches[3]
                 if ($seen[$ip]) { continue }
@@ -44,6 +49,7 @@ $monitor = {
                 } elseif ($port -lt 19294 -or $port -gt 19344) { continue }
                 $time = [datetime]::ParseExact($Matches[1],'yyyy-MM-dd HH:mm:ss',$null)
                 if ([math]::Abs(($now - $time).TotalSeconds) -gt 300) { continue }
+                $recent[$ip] = $time
                 $prefix = $ip + '/32'
                 if (!(Get-NetRoute -DestinationPrefix $prefix -InterfaceIndex $gw.ifIndex -NextHop $gw.NextHop -ErrorAction SilentlyContinue)) {
                     New-NetRoute -PolicyStore ActiveStore -DestinationPrefix $prefix -InterfaceIndex $gw.ifIndex -NextHop $gw.NextHop -RouteMetric 15 -ErrorAction Stop | Out-Null
